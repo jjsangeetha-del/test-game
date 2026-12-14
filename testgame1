@@ -1,0 +1,215 @@
+"""
+Maze / Obstacle Game  (pygame)
+
+Controls : Arrow keys to move, R to restart, ESC to quit
+Goal     : Reach the green square. Touching an enemy costs a life.
+Install  : pip install pygame
+Run      : python maze_game.py
+
+Map legend:  # wall   . floor   P player start   G goal
+             E enemy (patrols left/right)   C coin
+"""
+import sys
+import pygame
+
+TILE = 40
+HUD_HEIGHT = 40
+STARTING_LIVES = 3
+WALL_COSTS_LIFE = False   # set True if bumping a wall should also cost a life
+
+# ---- Levels: add more dictionaries to make more levels --------------------
+LEVELS = [
+    {   # Level 1: slow enemies
+        "enemy_speed": 2,
+        "time_limit": 60,
+        "map": [
+            "####################",
+            "#P.......E.........#",
+            "##################.#",
+            "#...C.......E......#",
+            "#.##################",
+            "#...C.......E......#",
+            "##################.#",
+            "#G.......E.........#",
+            "####################",
+        ],
+    },
+    {   # Level 2: faster enemies, less time
+        "enemy_speed": 4,
+        "time_limit": 45,
+        "map": [
+            "####################",
+            "#P....E.....E......#",
+            "##################.#",
+            "#..C....E.....E....#",
+            "#.##################",
+            "#..C.E.....E.......#",
+            "##################.#",
+            "#G....E.....E......#",
+            "####################",
+        ],
+    },
+]
+
+BLACK, WHITE = (15, 15, 25), (240, 240, 240)
+GRAY, BLUE = (70, 70, 90), (60, 140, 255)
+RED, GREEN, GOLD = (230, 60, 60), (60, 200, 90), (255, 210, 50)
+
+
+def load_level(index):
+    """Turn the text map into rects we can move and collide with."""
+    data = LEVELS[index]
+    walls, coins, enemies = [], [], []
+    start = goal = None
+    for row, line in enumerate(data["map"]):
+        for col, ch in enumerate(line):
+            x, y = col * TILE, row * TILE + HUD_HEIGHT
+            if ch == "#":
+                walls.append(pygame.Rect(x, y, TILE, TILE))
+            elif ch == "P":
+                start = (x + 4, y + 4)
+            elif ch == "G":
+                goal = pygame.Rect(x + 4, y + 4, TILE - 8, TILE - 8)
+            elif ch == "C":
+                coins.append(pygame.Rect(x + 12, y + 12, 16, 16))
+            elif ch == "E":
+                enemies.append({"rect": pygame.Rect(x + 6, y + 6, TILE - 12, TILE - 12),
+                                "dir": 1})
+    return walls, coins, enemies, start, goal
+
+
+def main():
+    pygame.init()
+    width = len(LEVELS[0]["map"][0]) * TILE
+    height = len(LEVELS[0]["map"]) * TILE + HUD_HEIGHT
+    screen = pygame.display.set_mode((width, height))
+    pygame.display.set_caption("Maze Runner")
+    clock = pygame.time.Clock()
+    font = pygame.font.SysFont(None, 28)
+    big_font = pygame.font.SysFont(None, 64)
+
+    PLAYER_SPEED = 4
+
+    def start_level(index):
+        walls, coins, enemies, start, goal = load_level(index)
+        player = pygame.Rect(start[0], start[1], TILE - 8, TILE - 8)
+        return walls, coins, enemies, start, goal, player
+
+    level = 0
+    lives = STARTING_LIVES
+    score = 0
+    state = "playing"            # playing / game_over / won
+    walls, coins, enemies, start, goal, player = start_level(level)
+    time_left = LEVELS[level]["time_limit"]
+
+    def lose_life():
+        nonlocal lives, state
+        lives -= 1
+        player.topleft = start   # send player back to the start
+        if lives <= 0:
+            state = "game_over"
+
+    running = True
+    while running:
+        dt = clock.tick(60) / 1000
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                running = False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                if event.key == pygame.K_r:            # restart everything
+                    level, lives, score, state = 0, STARTING_LIVES, 0, "playing"
+                    walls, coins, enemies, start, goal, player = start_level(level)
+                    time_left = LEVELS[level]["time_limit"]
+
+        if state == "playing":
+            # ---- Player movement (x and y separately so we can slide on walls)
+            keys = pygame.key.get_pressed()
+            dx = (keys[pygame.K_RIGHT] - keys[pygame.K_LEFT]) * PLAYER_SPEED
+            dy = (keys[pygame.K_DOWN] - keys[pygame.K_UP]) * PLAYER_SPEED
+
+            for axis, amount in (("x", dx), ("y", dy)):
+                if amount == 0:
+                    continue
+                if axis == "x":
+                    player.x += amount
+                else:
+                    player.y += amount
+                for wall in walls:
+                    if player.colliderect(wall):
+                        if axis == "x":
+                            player.right = wall.left if amount > 0 else player.right
+                            if amount < 0:
+                                player.left = wall.right
+                        else:
+                            if amount > 0:
+                                player.bottom = wall.top
+                            else:
+                                player.top = wall.bottom
+                        if WALL_COSTS_LIFE:
+                            lose_life()
+
+            # ---- Enemies patrol and bounce off walls
+            speed = LEVELS[level]["enemy_speed"]
+            for enemy in enemies:
+                enemy["rect"].x += enemy["dir"] * speed
+                if any(enemy["rect"].colliderect(w) for w in walls):
+                    enemy["rect"].x -= enemy["dir"] * speed
+                    enemy["dir"] *= -1
+                if player.colliderect(enemy["rect"]):   # collision = lose a life
+                    lose_life()
+                    break
+
+            # ---- Coins
+            for coin in coins[:]:
+                if player.colliderect(coin):
+                    coins.remove(coin)
+                    score += 10
+
+            # ---- Timer
+            time_left -= dt
+            if time_left <= 0:
+                lose_life()
+                time_left = LEVELS[level]["time_limit"]
+
+            # ---- Reached the goal -> next level or win
+            if player.colliderect(goal):
+                level += 1
+                if level >= len(LEVELS):
+                    state = "won"
+                else:
+                    walls, coins, enemies, start, goal, player = start_level(level)
+                    time_left = LEVELS[level]["time_limit"]
+
+        # ---- Drawing
+        screen.fill(BLACK)
+        for wall in walls:
+            pygame.draw.rect(screen, GRAY, wall)
+        for coin in coins:
+            pygame.draw.circle(screen, GOLD, coin.center, 8)
+        if state != "won":
+            pygame.draw.rect(screen, GREEN, goal)
+            for enemy in enemies:
+                pygame.draw.rect(screen, RED, enemy["rect"])
+            pygame.draw.rect(screen, BLUE, player)
+
+        hud = (f"Level {min(level + 1, len(LEVELS))}   Lives: {lives}   "
+               f"Score: {score}   Time: {int(time_left)}")
+        screen.blit(font.render(hud, True, WHITE), (10, 10))
+
+        if state in ("game_over", "won"):
+            msg = "GAME OVER" if state == "game_over" else "YOU WIN!"
+            text = big_font.render(msg, True, WHITE)
+            screen.blit(text, text.get_rect(center=(width // 2, height // 2 - 20)))
+            sub = font.render("Press R to play again", True, WHITE)
+            screen.blit(sub, sub.get_rect(center=(width // 2, height // 2 + 30)))
+
+        pygame.display.flip()
+
+    pygame.quit()
+    sys.exit()
+
+
+if __name__ == "__main__":
+    main()
